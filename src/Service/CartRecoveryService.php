@@ -689,7 +689,7 @@ class CartRecoveryService
     protected function isPurchasable(Buyable $buyable, int $quantity): bool
     {
         // Launder to mixed so the optional Versioned isPublished() (not on the Buyable interface), reached via
-        // hasMethod()/__call, analyses cleanly — mirrors silvershop/stock-alerts' StockAlertService::asDynamic().
+        // hasMethod()/__call, analyses cleanly — mirrors silvershop-suite/stock-alerts' StockAlertService::asDynamic().
         $dynamic = $this->asDynamic($buyable);
         if ($dynamic->hasMethod('isPublished') && !$dynamic->isPublished()) {
             return false;

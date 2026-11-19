@@ -186,7 +186,7 @@ class CartRecoveryServiceTest extends SapphireTest
         Config::modify()->set(CartRecoveryService::class, 'consent_mode', 'require_consent');
         $service = CartRecoveryService::create();
 
-        // No silvershop/newsletter in the clean-room → no positive-consent source → blocked.
+        // No silvershop-suite/newsletter in the clean-room → no positive-consent source → blocked.
         $this->assertFalse($service->consentAllows('nc@example.com'));
 
         $recovery = $this->makeActiveRecovery('nc@example.com');

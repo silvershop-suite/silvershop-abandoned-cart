@@ -28,7 +28,7 @@ SilverShop\AbandonedCart\Service\CartRecoveryService:
   # is nulled the moment they go terminal, so the resume link dies immediately regardless of this window.
   retention_days: 30
   # Delivery channel. v1 ships 'native' (the shop sends via the shared email shell). 'esp'/'both' are the
-  # v2 ESP-export seam (push events to silvershop/newsletter's provider registry) — reserved, native-only for now.
+  # v2 ESP-export seam (push events to silvershop-suite/newsletter's provider registry) — reserved, native-only for now.
   delivery: 'native'
   # Attribute a placement even when no resume click was recorded (covers typed-not-clicked returns). Off by
   # default to avoid over-claiming — v1 attribution requires a recorded ClickedAt.

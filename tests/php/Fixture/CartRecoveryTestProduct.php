@@ -13,7 +13,7 @@ use SilverStripe\Security\Member;
 /**
  * A minimal {@link Buyable} stand-in for the tests — a plain {@link DataObject}, not a SiteTree {@link
  * \SilverShop\Page\Product}, so the clean-room never has to publish a page to exercise cart capture/rebuild
- * (mirrors silvershop/stock-alerts' TestOnly buyable). Its price and availability are directly settable so the
+ * (mirrors silvershop-suite/stock-alerts' TestOnly buyable). Its price and availability are directly settable so the
  * "rebuild at current price" and "skip unavailable" paths can be asserted deterministically.
  *
  * @property string $Title
