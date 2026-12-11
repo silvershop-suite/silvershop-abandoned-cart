@@ -28,8 +28,8 @@
                                     <tbody>
                                         <% loop $Items %>
                                         <tr>
-                                            <td class="silvershop-receipt__cell silvershop-receipt__cell--left">$Title.XML</td>
-                                            <td class="silvershop-receipt__cell silvershop-receipt__cell--center">$Quantity</td>
+                                            <td class="silvershop-receipt__cell silvershop-receipt__cell--left">$Title.XML<% loop $Details %><br><span class="silvershop-receipt__subtitle" style="color:#888888;font-size:12px;">$Text.XML</span><% end_loop %></td>
+                                            <td class="silvershop-receipt__cell silvershop-receipt__cell--center">$QuantityText.XML</td>
                                             <td class="silvershop-receipt__cell silvershop-receipt__cell--right">$LineTotal.Nice</td>
                                         </tr>
                                         <% end_loop %>
@@ -47,7 +47,7 @@
                         <tr>
                             <td class="silvershop-email__intro" colspan="2">
                                 <p style="color:#888888;font-size:12px;line-height:1.5;">
-                                    <%t SilverShop\AbandonedCart.EmailUnsubIntro "You received this because you left items in your cart at our store." %>
+                                    <% if $ConsentSource == 'checkout' %><%t SilverShop\AbandonedCart.EmailReasonCheckout "You get this because you asked for a reminder when ordering." %><% else_if $ConsentSource == 'newsletter' %><%t SilverShop\AbandonedCart.EmailReasonNewsletter "You get this because you signed up for our emails." %><% else %><%t SilverShop\AbandonedCart.EmailUnsubIntro "You received this because you left items in your cart at our store." %><% end_if %>
                                     <a href="$UnsubscribeLink"><%t SilverShop\AbandonedCart.Unsubscribe "unsubscribe" %></a>.
                                 </p>
                             </td>

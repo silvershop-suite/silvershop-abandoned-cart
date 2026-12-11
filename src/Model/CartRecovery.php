@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace SilverShop\AbandonedCart\Model;
 
+use SilverShop\AbandonedCart\Job\ScanAbandonedCartsJob;
+use SilverShop\AbandonedCart\Service\CartRecoveryService;
 use SilverShop\Model\Order;
 use SilverShop\ORM\FieldType\ShopCurrency;
 use SilverStripe\Control\Director;
+use SilverStripe\Forms\FieldList;
 use SilverStripe\Model\ArrayData;
 use SilverStripe\Model\List\ArrayList;
 use SilverStripe\ORM\DataObject;
+use SilverStripe\ORM\DB;
 use SilverStripe\ORM\FieldType\DBDatetime;
 use SilverStripe\Security\Member;
 use SilverStripe\Security\Permission;
@@ -20,27 +24,46 @@ use SilverStripe\Security\Permission;
  * after core's {@link \SilverShop\Tasks\CartCleanupTask} has deleted the live order.
  *
  * The row is deliberately self-contained (the §3 snapshot decision): it keeps the recipient {@link $Email} and a JSON
- * {@link $CartData} snapshot of the cart's reconstructable identity (per line: BuyableClass/BuyableID/Quantity, plus
- * title/price for display), captured at scan time. Recovery therefore never depends on the ephemeral Cart order
- * surviving — a deleted cart is rebuilt from the snapshot at current prices/stock.
+ * {@link $CartData} snapshot of the cart's reconstructable identity (per line: BuyableClass/BuyableID/Quantity and
+ * what was chosen, plus title/price for display), captured at scan time and brought up to date before every email.
+ * Recovery therefore never depends on the ephemeral Cart order surviving — a deleted cart is rebuilt from the snapshot
+ * at current prices/stock.
  *
  * It borrows {@link \SilverShop\StockAlerts\Model\StockAlert}'s idioms: a unique {@link $Token}
- * (`bin2hex(random_bytes(16))`) backing the one-click resume/unsubscribe links, and email masking on any display
- * surface. Lifecycle: Active → (Recovered | Unsubscribed | Stopped | Completed); every terminal state nulls the token
- * immediately (killing the live resume link) and is pruned after a retention window.
+ * (`bin2hex(random_bytes(16))`) backing the one-click resume link, and email masking on any display surface.
+ * Lifecycle: Active → (Recovered | Unsubscribed | Stopped | Completed | Failed). Recovered, Unsubscribed and Stopped
+ * null the token immediately (killing the live resume link). After the last email (Completed) or a given-up one
+ * (Failed) the customer can still come back with it, until the row is pruned after a retention window. Who
+ * unsubscribed is remembered.
+ *
+ * The row also keeps why the customer may be emailed ({@link $ConsentSource}): the tick box in the checkout, with
+ * when it was ticked and the text that was shown, a newsletter opt-in, or the shop's legitimate interest. An
+ * unsubscribe withdraws it ({@link $ConsentWithdrawnAt}). A series that ends early says why ({@link $StopReason}).
  *
  * @property string $Token
+ * @property ?string $UnsubscribeKey
  * @property string $Email
- * @property string $CartData
+ * @property ?string $CartData
  * @property string $Status
  * @property int $LastStepSent
  * @property ?string $LastSentAt
+ * @property int $SendAttempts
+ * @property ?string $SendAfter
  * @property ?string $ClickedAt
  * @property ?string $RecoveredAt
  * @property float $RecoveredValue
  * @property string $Source
+ * @property ?string $ConsentSource
+ * @property ?string $ConsentAt
+ * @property ?string $ConsentText
+ * @property ?string $ConsentWithdrawnAt
+ * @property ?string $StopReason
  * @property int $OrderID
+ * @property int $RestoredOrderID
+ * @property int $MemberID
  * @method Order Order()
+ * @method Order RestoredOrder()
+ * @method Member Member()
  */
 class CartRecovery extends DataObject
 {
@@ -55,9 +78,36 @@ class CartRecovery extends DataObject
     public const STATUS_COMPLETED = 'Completed';
 
     /**
+     * An email could not be sent, however often it was tried.
+     */
+    public const STATUS_FAILED = 'Failed';
+
+    /**
+     * In these the link in the emails brings the cart back, and an order that comes out of it counts as recovered.
+     */
+    public const RESUMABLE_STATUSES = [self::STATUS_ACTIVE, self::STATUS_COMPLETED, self::STATUS_FAILED];
+
+    /**
      * Sentinel for {@link $LastStepSent} meaning "no step sent yet" (step indexes are 0-based).
      */
     public const STEP_NONE = -1;
+
+    /**
+     * Why a series ended early ({@link $StopReason}).
+     */
+    public const STOP_PLACED = 'placed';
+
+    public const STOP_EMPTIED = 'emptied';
+
+    public const STOP_NO_CONSENT = 'no-consent';
+
+    public const STOP_UNSUBSCRIBED = 'unsubscribed';
+
+    public const STOP_NEWSLETTER_OPT_OUT = 'newsletter-opt-out';
+
+    public const STOP_ORDERED = 'ordered';
+
+    public const STOP_NEWER_CART = 'newer-cart';
 
     private static string $table_name = 'SilverShop_CartRecovery';
 
@@ -76,26 +126,49 @@ class CartRecovery extends DataObject
         'Email' => 'Varchar(254)',
         // JSON snapshot of the cart's reconstructable identity (see CartRecoveryService::captureSnapshot()).
         'CartData' => 'Text',
-        'Status' => "Enum('Active,Recovered,Unsubscribed,Stopped,Completed','Active')",
+        'Status' => "Enum('Active,Recovered,Unsubscribed,Stopped,Completed,Failed','Active')",
         // 0-based index of the last recovery step emailed; -1 = none sent yet.
         'LastStepSent' => 'Int',
         'LastSentAt' => 'Datetime',
+        // How often sending the next step was tried, and the moment before which nobody may try (again).
+        'SendAttempts' => 'Int',
+        'SendAfter' => 'Datetime',
         'ClickedAt' => 'Datetime',
         'RecoveredAt' => 'Datetime',
         // ShopCurrency so Nice() renders the shop's currency on the report (plain DBCurrency defaults to $).
         'RecoveredValue' => ShopCurrency::class . '(19,4)',
         'Token' => 'Varchar(64)',
+        // For the unsubscribe link. Unlike the token it stays, so that link works in every email.
+        'UnsubscribeKey' => 'Varchar(64)',
         'Source' => 'Varchar(50)',
+        // Why this address may get the emails: 'checkout' (the tick box), 'newsletter' or 'legitimate_interest'.
+        'ConsentSource' => 'Varchar(30)',
+        // When it was given, and for the tick box the text the customer saw: so the shop can show it.
+        'ConsentAt' => 'Datetime',
+        'ConsentText' => 'Text',
+        // When it was taken back with the unsubscribe link.
+        'ConsentWithdrawnAt' => 'Datetime',
+        // Why the series ended before the last email (see the STOP_ constants).
+        'StopReason' => 'Varchar(30)',
     ];
 
     private static array $has_one = [
         'Order' => Order::class,
+        // The cart somebody else got from the link: the products only (see CartRecoveryService::resume()).
+        'RestoredOrder' => Order::class,
+        // The customer's account, when the cart had one: one series per customer counts by it too.
+        'Member' => Member::class,
     ];
 
     private static array $indexes = [
         'Token' => ['type' => 'unique', 'columns' => ['Token']],
+        'UnsubscribeKey' => ['type' => 'unique', 'columns' => ['UnsubscribeKey']],
+        // Has this address unsubscribed?
+        'EmailStatus' => ['type' => 'index', 'columns' => ['Email', 'Status']],
         // Attribution lookup on placement: "the recovery row for this order".
         'OrderStatus' => ['type' => 'index', 'columns' => ['OrderID', 'Status']],
+        'RestoredOrderStatus' => ['type' => 'index', 'columns' => ['RestoredOrderID', 'Status']],
+        'MemberStatus' => ['type' => 'index', 'columns' => ['MemberID', 'Status']],
         'Status' => ['type' => 'index', 'columns' => ['Status']],
     ];
 
@@ -116,6 +189,38 @@ class CartRecovery extends DataObject
         'Status',
     ];
 
+    public function getCMSFields(): FieldList
+    {
+        $fields = parent::getCMSFields();
+        // What the customer agreed to, and why the emails stopped, is shown as it was kept: not to be edited.
+        foreach (['ConsentSource', 'ConsentAt', 'ConsentText', 'ConsentWithdrawnAt', 'StopReason'] as $name) {
+            if ($fields->dataFieldByName($name)) {
+                $fields->makeFieldReadonly($name);
+            }
+        }
+
+        return $fields;
+    }
+
+    /**
+     * Up to 1.0.0 the repeating scan stopped after one round. Start it again where that happened.
+     */
+    public function requireDefaultRecords(): void
+    {
+        parent::requireDefaultRecords();
+
+        if (static::class !== self::class) {
+            return;
+        }
+        try {
+            if (ScanAbandonedCartsJob::restartIfStopped()) {
+                DB::alteration_message('Abandoned carts: repeating scan planned again', 'created');
+            }
+        } catch (\Throwable $error) {
+            CartRecoveryService::logError('The repeating scan could not be planned', $error);
+        }
+    }
+
     protected function onBeforeWrite(): void
     {
         parent::onBeforeWrite();
@@ -132,6 +237,9 @@ class CartRecovery extends DataObject
         if (!$this->Token && !$this->isTerminal()) {
             $this->Token = bin2hex(random_bytes(16));
         }
+        if (!$this->UnsubscribeKey) {
+            $this->UnsubscribeKey = bin2hex(random_bytes(16));
+        }
         $this->Email = trim(mb_strtolower((string) $this->Email));
     }
 
@@ -144,11 +252,11 @@ class CartRecovery extends DataObject
     }
 
     /**
-     * Absolute one-click URL that unsubscribes this recovery (suppresses all further mail).
+     * Absolute one-click URL that unsubscribes this address (suppresses all further mail, about any cart).
      */
     public function UnsubscribeLink(): string
     {
-        return Director::absoluteURL('cart-recovery/unsubscribe/' . $this->Token);
+        return Director::absoluteURL('cart-recovery/unsubscribe/' . ($this->UnsubscribeKey ?: $this->Token));
     }
 
     public function isActive(): bool
@@ -163,6 +271,7 @@ class CartRecovery extends DataObject
             self::STATUS_UNSUBSCRIBED,
             self::STATUS_STOPPED,
             self::STATUS_COMPLETED,
+            self::STATUS_FAILED,
         ], true);
     }
 
@@ -185,25 +294,43 @@ class CartRecovery extends DataObject
     {
         $this->Status = self::STATUS_UNSUBSCRIBED;
         $this->setField('Token', null);
+        // Whatever the address agreed to, it is taken back now.
+        if (!$this->ConsentWithdrawnAt) {
+            $this->ConsentWithdrawnAt = DBDatetime::now()->getValue();
+        }
     }
 
     /**
-     * Mark stopped — the cart was placed-without-click, emptied, or consent was withdrawn. Terminal; kills the
-     * token. Caller writes.
+     * Mark stopped — the cart was placed-without-click, emptied, or consent was withdrawn, the customer ordered
+     * otherwise or has a newer cart. Terminal; kills the token. Caller writes.
+     *
+     * @param string $reason one of the STOP_ constants
      */
-    public function markStopped(): void
+    public function markStopped(string $reason = ''): void
     {
         $this->Status = self::STATUS_STOPPED;
         $this->setField('Token', null);
+        if ($reason !== '') {
+            $this->StopReason = $reason;
+        }
     }
 
     /**
-     * Mark the whole sequence sent with no conversion. Terminal; kills the token. Caller writes.
+     * Mark the whole sequence sent with no conversion. Terminal, but the token stays: the customer may only open the
+     * last email days later. Caller writes.
      */
     public function markCompleted(): void
     {
         $this->Status = self::STATUS_COMPLETED;
-        $this->setField('Token', null);
+    }
+
+    /**
+     * Mark given up: an email could not be sent. Terminal; the links in earlier emails keep working. Caller writes.
+     */
+    public function markFailed(): void
+    {
+        $this->Status = self::STATUS_FAILED;
+        $this->SendAfter = null;
     }
 
     /**
@@ -233,29 +360,28 @@ class CartRecovery extends DataObject
     }
 
     /**
-     * The snapshot line items as an {@link ArrayList} of {@link ArrayData} for the recovery email template
-     * (Title, Quantity, a ShopCurrency UnitPrice and LineTotal for display).
+     * The snapshot line items as an {@link ArrayList} of {@link ArrayData} for the recovery email template: Title (for
+     * a variation "T-shirt (Size:M)"), Details (a list with a Text each: what is in a bundle, an engraving), Quantity,
+     * QuantityText ("2", "2,375 m²"), and a ShopCurrency UnitPrice and LineTotal. Without what can't be ordered at the
+     * moment.
      */
     public function CartItems(): ArrayList
     {
         $list = ArrayList::create();
-        $snapshot = $this->getSnapshot();
-        $items = $snapshot['Items'] ?? [];
-        if (!is_array($items)) {
-            return $list;
-        }
-
-        foreach ($items as $item) {
-            if (!is_array($item)) {
-                continue;
+        foreach ($this->availableLines() as $line) {
+            $qty = self::lineQuantity($line);
+            $unit = (float) ($line['UnitPrice'] ?? 0);
+            $details = ArrayList::create();
+            foreach ((array) ($line['Details'] ?? []) as $detail) {
+                $details->push(ArrayData::create(['Text' => (string) $detail]));
             }
-            $qty = (int) ($item['Quantity'] ?? 0);
-            $unit = (float) ($item['UnitPrice'] ?? 0);
             $list->push(ArrayData::create([
-                'Title' => (string) ($item['Title'] ?? ''),
+                'Title' => (string) ($line['Title'] ?? ''),
+                'Details' => $details,
                 'Quantity' => $qty,
+                'QuantityText' => (string) ($line['QuantityText'] ?? $qty),
                 'UnitPrice' => ShopCurrency::create()->setValue($unit),
-                'LineTotal' => ShopCurrency::create()->setValue($unit * $qty),
+                'LineTotal' => ShopCurrency::create()->setValue((float) ($line['LineTotal'] ?? $unit * $qty)),
             ]));
         }
 
@@ -263,18 +389,41 @@ class CartRecovery extends DataObject
     }
 
     /**
-     * Total number of units across the snapshot lines.
+     * Total number of units across the snapshot lines. Something sold by measure (2.5 m²) is one.
      */
     public function getItemCount(): int
     {
         $count = 0;
-        foreach ($this->getSnapshot()['Items'] ?? [] as $item) {
-            if (is_array($item)) {
-                $count += (int) ($item['Quantity'] ?? 0);
-            }
+        foreach ($this->availableLines() as $line) {
+            $count += isset($line['QuantityDecimal']) ? 1 : (int) ($line['Quantity'] ?? 0);
         }
 
         return $count;
+    }
+
+    /**
+     * How many of it: 2, or 2.375 for something sold by measure.
+     *
+     * @param array<string, mixed> $line
+     */
+    public static function lineQuantity(array $line): int|float
+    {
+        return isset($line['QuantityDecimal']) ? (float) $line['QuantityDecimal'] : (int) ($line['Quantity'] ?? 0);
+    }
+
+    /**
+     * The lines of the snapshot that could be ordered when it was made.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function availableLines(): array
+    {
+        $lines = $this->getSnapshot()['Items'] ?? [];
+
+        return array_values(array_filter(
+            is_array($lines) ? $lines : [],
+            static fn (mixed $line): bool => is_array($line) && empty($line['Unavailable'])
+        ));
     }
 
     /**
@@ -321,6 +470,27 @@ class CartRecovery extends DataObject
         return mb_substr($email, 0, 1) . '•••' . substr($email, $at);
     }
 
+    /**
+     * Why the series ended early, in words, or '' when it didn't.
+     */
+    public function getStopReasonNice(): string
+    {
+        return match ((string) $this->StopReason) {
+            '' => '',
+            self::STOP_PLACED => _t(self::class . '.StopPlaced', 'The cart was ordered'),
+            self::STOP_EMPTIED => _t(self::class . '.StopEmptied', 'The cart was emptied'),
+            self::STOP_NO_CONSENT => _t(self::class . '.StopNoConsent', 'No permission to email'),
+            self::STOP_UNSUBSCRIBED => _t(self::class . '.StopUnsubscribed', 'The address unsubscribed'),
+            self::STOP_NEWSLETTER_OPT_OUT => _t(
+                self::class . '.StopNewsletterOptOut',
+                'The address left the newsletter'
+            ),
+            self::STOP_ORDERED => _t(self::class . '.StopOrdered', 'The customer ordered since'),
+            self::STOP_NEWER_CART => _t(self::class . '.StopNewerCart', 'The customer has a newer cart'),
+            default => (string) $this->StopReason,
+        };
+    }
+
     public function getStatusNice(): string
     {
         return match ($this->Status) {
@@ -329,6 +499,7 @@ class CartRecovery extends DataObject
             self::STATUS_UNSUBSCRIBED => _t(self::class . '.StatusUnsubscribed', 'Unsubscribed'),
             self::STATUS_STOPPED => _t(self::class . '.StatusStopped', 'Stopped'),
             self::STATUS_COMPLETED => _t(self::class . '.StatusCompleted', 'Completed'),
+            self::STATUS_FAILED => _t(self::class . '.StatusFailed', 'Could not be sent'),
             default => (string) $this->Status,
         };
     }

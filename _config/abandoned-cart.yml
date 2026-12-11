@@ -8,25 +8,46 @@ SilverShop\Model\Order:
   extensions:
     - SilverShop\AbandonedCart\Extension\OrderRecoveryExtension
 
+# The tick box for the reminder emails in the stepped checkout, and under the email address in the one-page checkout.
+SilverShop\Page\CheckoutPageController:
+  extensions:
+    - SilverShop\AbandonedCart\Extension\CheckoutReminderExtension
+
 SilverShop\AbandonedCart\Service\CartRecoveryService:
   # The recovery sequence: minutes after abandonment at which each step is sent. Default 1 h / 24 h / 72 h —
   # the industry table-stakes cadence. The first value also defines when a cart first becomes "abandoned".
-  steps:
-    - 60
-    - 1440
-    - 4320
-  # Lawful basis for sending (GDPR / ePrivacy). Verify with legal/DPO for your jurisdiction.
-  #   legitimate_interest (default): send to checkout-email providers + members, always one-click unsubscribe,
-  #     honour our own unsubscribe list (a defensible LI / soft-opt-in posture).
-  #   require_consent: only send when the address has an explicit NewsletterConsent opt-in (hard opt-in).
-  consent_mode: 'legitimate_interest'
-  # Don't chase stale husks: ignore carts whose last edit is older than this many minutes (14 days).
+  # Not set here: lists in the config are added to each other, so this one would come on top of a shop's own.
+  # steps: [60, 1440, 4320]
+  # Who gets the emails. Not legal advice: see the README, and ask a lawyer for your country.
+  #   require_consent (default): only an address that agreed, with the tick box in the checkout or a newsletter
+  #     opt-in (silvershop-suite/newsletter).
+  #   legitimate_interest: as up to 1.0, every address from the checkout and every member.
+  # In both: never an address that unsubscribed or left the newsletter, one series per customer at a time, and none
+  # after the customer ordered otherwise.
+  consent_mode: 'require_consent'
+  # With require_consent: ask in the checkout with a tick box, under the email address. Off: only a newsletter opt-in
+  # counts.
+  checkout_consent: true
+  # The step of the stepped checkout that shows the tick box: 'auto' (contact details; the summary for a member who
+  # skips that step), 'contactdetails', 'summary' or '' (none).
+  checkout_step: 'auto'
+  # With require_consent: a newsletter opt-in counts as agreeing to these emails.
+  newsletter_consent: true
+  # Don't chase stale husks: ignore carts whose last edit is older than this many minutes (14 days). An email that
+  # should have gone out longer ago than this isn't sent either.
   max_age_mins: 20160
   # Safety cap on how many recovery emails a single CLI --run pass sends.
   max_per_run: 100
-  # Delete terminal (Recovered/Unsubscribed/Stopped/Completed) rows this many days after they end. Their token
-  # is nulled the moment they go terminal, so the resume link dies immediately regardless of this window.
+  # An email that can't be sent is tried again: this often in total, the first time after this many minutes, and then
+  # three times as long after each try (15 min, 45 min, 2 1/4 hours, 6 3/4 hours). After that the row is "Failed".
+  max_send_attempts: 5
+  send_retry_mins: 15
+  # Delete terminal (Recovered/Stopped/Completed/Failed) rows this many days after they end. Until then the link in the
+  # emails works, except after an order, an emptied cart or an unsubscribe. Of who unsubscribed only the address stays.
   retention_days: 30
+  # Of an email sent on what the address agreed to, keep the address, when and what it agreed to (without the cart)
+  # this many days after sending (five years: the Dutch regulator ACM asks shops to be able to show it that long).
+  consent_proof_days: 1827
   # Delivery channel. v1 ships 'native' (the shop sends via the shared email shell). 'esp'/'both' are the
   # v2 ESP-export seam (push events to silvershop-suite/newsletter's provider registry) — reserved, native-only for now.
   delivery: 'native'
@@ -40,6 +61,22 @@ SilverShop\AbandonedCart\Model\CartRecovery:
   # Mask the recipient address (m•••@example.com) on the CMS admin + report surfaces. The real address is
   # always used internally for sending; this is display-only privacy hardening.
   mask_displayed_email: true
+
+---
+Name: silvershop-abandoned-cart-checkout
+After:
+  - '#silvershop-config'
+---
+# The tick box in the one-page checkout. Core's form has no hook to add a component, and an Injector `class:` override
+# doesn't go with other modules' (silvershop-suite/vat-compliance has one): an Injector `calls:` entry does, like
+# silvershop-suite/gift-wrap. The box is then moved under the email address (CheckoutReminderExtension). It shows
+# nothing unless the shop asks for permission.
+SilverStripe\Core\Injector\Injector:
+  SilverShop\Checkout\SinglePageCheckoutComponentConfig:
+    calls:
+      - [ addComponent, [ '%$SilverShop\AbandonedCart\Checkout\CartReminderCheckoutComponent' ] ]
+  SilverShop\AbandonedCart\Checkout\CartReminderCheckoutComponent:
+    type: prototype
 
 ---
 Name: silvershop-abandoned-cart-notification-log
@@ -61,7 +98,8 @@ Name: silvershop-abandoned-cart-queuedjobs
 After:
   - '#queuedjobs'
 ---
-# Each per-cart send is retried a few times with a growing delay for transient mail/DB errors.
+# A send job that breaks is retried a few times with a growing delay. An email that could not be sent doesn't break it:
+# see max_send_attempts.
 SilverShop\AbandonedCart\Job\SendCartRecoveryJob:
   retry_max_attempts: 3
   retry_initial_delay: 60

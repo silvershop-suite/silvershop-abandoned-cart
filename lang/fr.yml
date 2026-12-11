@@ -6,6 +6,9 @@ fr:
     db_Status: 'Statut'
     db_LastStepSent: 'Dernière étape envoyée'
     db_LastSentAt: 'Dernier envoi le'
+    db_SendAttempts: "Nombre d'essais"
+    db_SendAfter: 'Prochain essai après'
+    db_UnsubscribeKey: 'Clé du lien de désabonnement'
     db_ClickedAt: 'Cliqué le'
     db_RecoveredAt: 'Récupéré le'
     db_RecoveredValue: 'Valeur récupérée'
@@ -16,6 +19,21 @@ fr:
     StatusUnsubscribed: 'Désabonné'
     StatusStopped: 'Arrêté'
     StatusCompleted: 'Terminé'
+    StatusFailed: "N'a pas pu être envoyé"
+    db_ConsentSource: 'Consentement via'
+    db_ConsentAt: 'Consentement donné le'
+    db_ConsentText: 'Texte affiché'
+    db_ConsentWithdrawnAt: 'Consentement retiré le'
+    db_StopReason: 'Arrêté car'
+    has_one_RestoredOrder: 'Restauré pour un autre visiteur'
+    has_one_Member: 'Compte client'
+    StopPlaced: 'Le panier a été commandé'
+    StopEmptied: 'Le panier a été vidé'
+    StopNoConsent: 'Pas d''autorisation d''envoyer des e-mails'
+    StopUnsubscribed: 'L''adresse s''est désinscrite'
+    StopNewsletterOptOut: 'L''adresse s''est désinscrite de la newsletter'
+    StopOrdered: 'Le client a commandé depuis'
+    StopNewerCart: 'Le client a un panier plus récent'
   SilverShop\AbandonedCart\Admin\AbandonedCartAdmin:
     MENUTITLE: 'Paniers abandonnés'
   SilverShop\AbandonedCart\Control\CartRecoveryController:
@@ -41,8 +59,20 @@ fr:
     CartTotal: 'Total du panier'
     EmailUnsubIntro: 'Vous recevez cet e-mail car vous avez laissé des articles dans votre panier sur notre boutique.'
     Unsubscribe: 'se désabonner'
+    UnsubscribeLabel: 'Se désabonner'
     PageUnsubscribed: 'Vous êtes désabonné'
     PageUnsubscribedMsg: "Vous ne recevrez plus d'e-mails de récupération de panier."
     PageToCart: 'Aller à votre panier'
     PageInvalid: "Ce lien n'est pas valide"
     PageInvalidMsg: 'Ce lien de récupération ou de désabonnement a expiré ou est incorrect.'
+    EmailReasonCheckout: 'Vous recevez cet e-mail car vous avez demandé un rappel lors de votre commande.'
+    EmailReasonNewsletter: 'Vous recevez cet e-mail car vous êtes inscrit à nos e-mails.'
+  SilverShop\AbandonedCart\Checkout\CartReminderCheckoutComponent:
+    Label: 'Envoyez-moi un rappel si je ne finalise pas la commande'
+    Hint:
+      one: 'Un e-mail au maximum, avec un lien de désinscription.'
+      other: '{count} e-mails au maximum, chacun avec un lien de désinscription.'
+  SilverShop\Model\Order:
+    db_CartReminderAnsweredAt: 'Question du rappel répondue le'
+    db_CartReminderConsentAt: 'Rappels autorisés le'
+    db_CartReminderConsentText: 'Texte du rappel affiché'

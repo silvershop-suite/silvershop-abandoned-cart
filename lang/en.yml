@@ -6,6 +6,9 @@ en:
     db_Status: 'Status'
     db_LastStepSent: 'Last step sent'
     db_LastSentAt: 'Last sent at'
+    db_SendAttempts: 'Times tried to send'
+    db_SendAfter: 'Next try after'
+    db_UnsubscribeKey: 'Key in the unsubscribe link'
     db_ClickedAt: 'Clicked at'
     db_RecoveredAt: 'Recovered at'
     db_RecoveredValue: 'Recovered value'
@@ -16,6 +19,21 @@ en:
     StatusUnsubscribed: 'Unsubscribed'
     StatusStopped: 'Stopped'
     StatusCompleted: 'Completed'
+    StatusFailed: 'Could not be sent'
+    db_ConsentSource: 'Permission from'
+    db_ConsentAt: 'Permission given at'
+    db_ConsentText: 'Text shown with it'
+    db_ConsentWithdrawnAt: 'Permission withdrawn at'
+    db_StopReason: 'Stopped because'
+    has_one_RestoredOrder: 'Cart restored for another visitor'
+    has_one_Member: 'Customer account'
+    StopPlaced: 'The cart was ordered'
+    StopEmptied: 'The cart was emptied'
+    StopNoConsent: 'No permission to email'
+    StopUnsubscribed: 'The address unsubscribed'
+    StopNewsletterOptOut: 'The address left the newsletter'
+    StopOrdered: 'The customer ordered since'
+    StopNewerCart: 'The customer has a newer cart'
   SilverShop\AbandonedCart\Admin\AbandonedCartAdmin:
     MENUTITLE: 'Abandoned carts'
   SilverShop\AbandonedCart\Control\CartRecoveryController:
@@ -41,8 +59,20 @@ en:
     CartTotal: 'Cart total'
     EmailUnsubIntro: 'You received this because you left items in your cart at our store.'
     Unsubscribe: 'unsubscribe'
+    UnsubscribeLabel: 'Unsubscribe'
     PageUnsubscribed: "You've been unsubscribed"
     PageUnsubscribedMsg: "You won't receive any more cart-recovery emails."
     PageToCart: 'Go to your cart'
     PageInvalid: 'This link is not valid'
     PageInvalidMsg: 'This recovery or unsubscribe link has expired or is incorrect.'
+    EmailReasonCheckout: 'You get this because you asked for a reminder when ordering.'
+    EmailReasonNewsletter: 'You get this because you signed up for our emails.'
+  SilverShop\AbandonedCart\Checkout\CartReminderCheckoutComponent:
+    Label: 'Send me a reminder if I don''t complete the order'
+    Hint:
+      one: 'One email at most, with a link to unsubscribe.'
+      other: 'At most {count} emails, each with a link to unsubscribe.'
+  SilverShop\Model\Order:
+    db_CartReminderAnsweredAt: 'Reminder question answered at'
+    db_CartReminderConsentAt: 'Reminder emails allowed at'
+    db_CartReminderConsentText: 'Reminder text shown'

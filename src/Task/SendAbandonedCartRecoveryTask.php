@@ -18,9 +18,14 @@ use Symfony\Component\Console\Input\InputOption;
  * performs, runnable from cron without a job worker. Dry-run by default (lists eligible carts + what is due); pass
  * --run to actually capture + send due steps inline. --schedule (re-)arms the recurring scan job. Mirrors
  * {@link \SilverShop\StockAlerts\Task\SendStockAlertsTask}.
+ *
+ * `sake tasks:SendAbandonedCartRecoveryTask`, /dev/tasks/SendAbandonedCartRecoveryTask;
+ * {@link SendAbandonedCartRecoveryTaskOldName} has the name up to 1.0.0.
  */
 class SendAbandonedCartRecoveryTask extends BuildTask
 {
+    protected static string $commandName = 'SendAbandonedCartRecoveryTask';
+
     protected string $title = 'Send abandoned-cart recovery';
 
     protected static string $description =
@@ -29,8 +34,18 @@ class SendAbandonedCartRecoveryTask extends BuildTask
     public function getOptions(): array
     {
         return [
-            new InputOption('run', null, InputOption::VALUE_NONE, 'Actually capture carts and send due recovery emails (otherwise just list).'),
-            new InputOption('schedule', null, InputOption::VALUE_NONE, 'Queue the recurring scan job if it is not already scheduled.'),
+            new InputOption(
+                'run',
+                null,
+                InputOption::VALUE_NONE,
+                'Actually capture carts and send due recovery emails (otherwise just list).'
+            ),
+            new InputOption(
+                'schedule',
+                null,
+                InputOption::VALUE_NONE,
+                'Queue the recurring scan job if it is not already scheduled.'
+            ),
         ];
     }
 
@@ -40,13 +55,17 @@ class SendAbandonedCartRecoveryTask extends BuildTask
         $service = CartRecoveryService::create();
 
         if ($input->getOption('schedule')) {
-            ScanAbandonedCartsJob::scheduleNext();
-            $output->writeln('Recurring scan job scheduled (if it was not already).');
+            $output->writeln(ScanAbandonedCartsJob::scheduleNext()
+                ? 'Recurring scan job scheduled.'
+                : 'The recurring scan job was already scheduled.');
         }
 
         if (!$input->getOption('run')) {
             $eligible = $service->eligibleCarts()->count();
-            $output->writeln(sprintf('Dry run — %d cart(s) match the abandonment window (pre item/email guards).', $eligible));
+            $output->writeln(sprintf(
+                'Dry run — %d cart(s) match the abandonment window (pre item/email guards).',
+                $eligible
+            ));
 
             $active = CartRecovery::get()->filter('Status', CartRecovery::STATUS_ACTIVE);
             $output->writeln($active->count() . ' active recovery row(s):');
@@ -74,6 +93,13 @@ class SendAbandonedCartRecoveryTask extends BuildTask
             (int) $result['completed'],
             (int) $result['pruned']
         ));
+        if ($result['failed']) {
+            $output->writeln(sprintf(
+                '%d cart(s) or email(s) went wrong, see the log. Each email is tried %d times in all.',
+                (int) $result['failed'],
+                (int) CartRecoveryService::config()->get('max_send_attempts')
+            ));
+        }
 
         return Command::SUCCESS;
     }

@@ -10,6 +10,8 @@ use SilverShop\AbandonedCart\Tests\Fixture\CartRecoveryTestOrderItem;
 use SilverShop\AbandonedCart\Tests\Fixture\CartRecoveryTestProduct;
 use SilverShop\Cart\ShoppingCart;
 use SilverShop\Model\Order;
+use SilverShop\Page\AccountPage;
+use SilverShop\Page\CheckoutPage;
 use SilverStripe\Core\Config\Config;
 use SilverStripe\Dev\SapphireTest;
 use SilverStripe\ORM\DB;
@@ -189,7 +191,7 @@ class CartRecoveryServiceTest extends SapphireTest
         // No silvershop-suite/newsletter in the clean-room → no positive-consent source → blocked.
         $this->assertFalse($service->consentAllows('nc@example.com'));
 
-        $recovery = $this->makeActiveRecovery('nc@example.com');
+        $recovery = $this->makeActiveRecovery('nc@example.com', 0, false);
         $this->assertFalse($service->sendStep((int) $recovery->ID, 0), 'require_consent blocks the send.');
         $this->assertSame(CartRecovery::STATUS_STOPPED, CartRecovery::get()->byID($recovery->ID)->Status);
     }
@@ -227,6 +229,8 @@ class CartRecoveryServiceTest extends SapphireTest
         CartRecoveryService::create()->createMissingRows();
         $recovery = CartRecovery::get()->first();
 
+        // In the customer's own browser (anyone else gets the products only: see PrivacyRestoreTest).
+        ShoppingCart::singleton()->setCurrent($order);
         $result = CartRecoveryService::create()->resume($recovery);
 
         $this->assertSame('restored', $result['outcome'], 'A still-live cart uses the exact fast path.');
@@ -238,6 +242,13 @@ class CartRecoveryServiceTest extends SapphireTest
         $order = $this->makeCart('placed@example.com', 1, null, 12.50, 120);
         CartRecoveryService::create()->createMissingRows();
         $recovery = CartRecovery::get()->first();
+
+        // The links to an order need these pages.
+        foreach ([AccountPage::class, CheckoutPage::class] as $class) {
+            $page = $class::create();
+            $page->write();
+            $page->publishSingle();
+        }
 
         // Simulate the order being placed between capture and the resume click.
         $order->Status = 'Unpaid';
@@ -256,6 +267,7 @@ class CartRecoveryServiceTest extends SapphireTest
         $order = Order::create();
         $order->Status = 'Cart';
         $order->Email = 'rebuild@example.com';
+        $order->CartReminderAnsweredAt = $order->CartReminderConsentAt = DBDatetime::now()->getValue();
         $order->write();
         foreach ([$keep, $gone] as $product) {
             $item = $product->createItem(1);
@@ -329,6 +341,8 @@ class CartRecoveryServiceTest extends SapphireTest
         if ($member instanceof Member) {
             $order->MemberID = $member->ID;
         }
+        // The customer ticked the box for the reminders.
+        $order->CartReminderAnsweredAt = $order->CartReminderConsentAt = DBDatetime::now()->getValue();
         $order->write();
 
         $item = $product->createItem($qty);
@@ -346,16 +360,27 @@ class CartRecoveryServiceTest extends SapphireTest
         DB::prepared_query('UPDATE "SilverShop_Order" SET "LastEdited" = ? WHERE "ID" = ?', [$past, $order->ID]);
     }
 
-    private function makeActiveRecovery(string $email, int $orderID = 0): CartRecovery
+    private function makeActiveRecovery(string $email, int $orderID = 0, bool $hasConsent = true): CartRecovery
     {
+        $product = $this->makeProduct(12.50, 'Widget');
         $recovery = CartRecovery::create();
         $recovery->Email = $email;
         $recovery->OrderID = $orderID;
+        if ($hasConsent) {
+            $recovery->ConsentSource = CartRecoveryService::CONSENT_CHECKOUT;
+            $recovery->ConsentAt = DBDatetime::now()->getValue();
+        }
         $recovery->CartData = (string) json_encode([
             'OrderID' => $orderID,
             'Total' => 12.50,
             'AbandonedAt' => date('Y-m-d H:i:s', DBDatetime::now()->getTimestamp() - 120 * 60),
-            'Items' => [['BuyableClass' => CartRecoveryTestProduct::class, 'BuyableID' => 1, 'Quantity' => 1, 'Title' => 'Widget', 'UnitPrice' => 12.50]],
+            'Items' => [[
+                'BuyableClass' => CartRecoveryTestProduct::class,
+                'BuyableID' => $product->ID,
+                'Quantity' => 1,
+                'Title' => 'Widget',
+                'UnitPrice' => 12.50,
+            ]],
         ]);
         $recovery->write();
 

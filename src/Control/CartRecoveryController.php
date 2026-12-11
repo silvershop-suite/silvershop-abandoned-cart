@@ -13,10 +13,12 @@ use SilverStripe\Control\HTTPResponse;
 
 /**
  * Public endpoint for abandoned-cart recovery: the tokenised one-click resume (restore the cart) and unsubscribe
- * landings. Routed at `cart-recovery` (see _config/routes.yml), mirroring {@link \SilverShop\StockAlerts\Control\StockAlertController}.
+ * landings. Routed at `cart-recovery` (see _config/routes.yml), mirroring
+ * {@link \SilverShop\StockAlerts\Control\StockAlertController}.
  *
  * resume stamps the attribution click, restores the cart (live-order fast path or snapshot rebuild) and redirects to
- * the cart page; unsubscribe marks the recovery Unsubscribed and shows a thin confirmation landing.
+ * the cart page; unsubscribe remembers that the address doesn't want these emails and shows a thin confirmation
+ * landing.
  */
 class CartRecoveryController extends Controller
 {
@@ -74,7 +76,7 @@ class CartRecoveryController extends Controller
     }
 
     /**
-     * One-click unsubscribe: suppress all further recovery mail for this row.
+     * One-click unsubscribe: suppress all further recovery mail to this address.
      */
     public function unsubscribe(HTTPRequest $request): HTTPResponse
     {

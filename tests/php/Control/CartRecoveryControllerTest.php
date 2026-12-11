@@ -65,6 +65,8 @@ class CartRecoveryControllerTest extends FunctionalTest
         $order = Order::create();
         $order->Status = 'Cart';
         $order->Email = $email;
+        // The customer ticked the box for the reminders.
+        $order->CartReminderAnsweredAt = $order->CartReminderConsentAt = DBDatetime::now()->getValue();
         $order->write();
         $item = $product->createItem(1);
         $item->OrderID = $order->ID;

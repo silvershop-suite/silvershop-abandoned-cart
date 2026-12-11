@@ -59,6 +59,18 @@ class CartRecoveryTest extends SapphireTest
         $this->assertFalse($recovery->isActive());
     }
 
+    public function testWhatWasAgreedToCanNotBeEditedInTheCms(): void
+    {
+        $recovery = CartRecovery::create();
+        $recovery->update(['Email' => 'x@example.com', 'ConsentSource' => 'checkout', 'ConsentText' => 'Remind me']);
+        $recovery->write();
+
+        $fields = $recovery->getCMSFields();
+        foreach (['ConsentSource', 'ConsentAt', 'ConsentText', 'ConsentWithdrawnAt', 'StopReason'] as $name) {
+            $this->assertTrue($fields->dataFieldByName($name)->isReadonly(), $name);
+        }
+    }
+
     public function testMaskEmail(): void
     {
         $this->assertSame('m•••@example.com', CartRecovery::maskEmail('member@example.com'));
